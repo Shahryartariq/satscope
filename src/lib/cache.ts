@@ -27,7 +27,11 @@ export async function cached<T>(
     // A cache outage should never take the site down.
   }
   const running = inflight.get(key) as Promise<T> | undefined;
-  if (running) return running;
+  if (running) {
+    const v = await running;
+    // Someone else asked first, perhaps without knowing what this caller knows: start over if it doesn't fit.
+    return !accept || accept(v) ? v : cached(key, ttlSeconds, load, accept);
+  }
   const p = (async () => {
     try {
       const v = await load();
