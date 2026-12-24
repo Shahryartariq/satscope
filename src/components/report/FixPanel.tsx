@@ -450,7 +450,7 @@ function Fixes({ addresses, coins: allCoins, fees, usd }: Props & { fees: FeeRat
 }
 
 /** Says which coins stay behind, so nobody thinks one fix covered everything. */
-function LeftOutNote({ plan }: { plan: FixPlan }) {
+export function LeftOutNote({ plan }: { plan: FixPlan }) {
   const { overLimit, tooSmall } = plan.leftOut;
   if (!overLimit && !tooSmall) return null;
   const taken = plan.inputs.filter((i) => i.purpose !== "fee").length;
