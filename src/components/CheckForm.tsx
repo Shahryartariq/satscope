@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { looksLikeTestnet, normalizeAddress, parseAddress } from "@/lib/address";
 import { disconnectWallet, type Connected } from "./wallet/laserEyes";
 import { WalletDialog } from "./wallet/WalletDialog";
@@ -11,7 +11,8 @@ export function CheckForm({ autoFocus = false }: { autoFocus?: boolean }) {
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const [going, setGoing] = useState(false);
+  // Pending until the next page is ready, and also ends when it turns out to be the page you're on.
+  const [going, startGoing] = useTransition();
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -21,18 +22,16 @@ export function CheckForm({ autoFocus = false }: { autoFocus?: boolean }) {
     if (!parseAddress(addr))
       return setError("That doesn't look like a Bitcoin address. Check for missing or extra characters.");
     setError(null);
-    setGoing(true);
-    router.push(`/address/${encodeURIComponent(addr)}`);
+    startGoing(() => router.push(`/address/${encodeURIComponent(addr)}`));
   }
 
   function connected(c: Connected) {
     setOpen(false);
-    setGoing(true);
     // Satscope only needs the addresses; drop the connection straight away.
     void disconnectWallet();
     const params = new URLSearchParams({ o: c.address });
     if (c.paymentAddress && c.paymentAddress !== c.address) params.set("p", c.paymentAddress);
-    router.push(`/wallet?${params}`);
+    startGoing(() => router.push(`/wallet?${params}`));
   }
 
   return (
