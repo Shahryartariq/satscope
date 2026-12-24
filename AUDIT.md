@@ -130,6 +130,23 @@ Titles, descriptions, canonicals, sitemap, robots, social images and structured 
 | R-9 | Say next to the fixes that other assets aren't checked             | small  | Added          |
 | R-8 | Leaner wallet connector                                            | large  | Proposal below |
 
+## Result
+
+Measured on the same PC after a clean install, on 25 December 2026.
+
+| Check                                                             | Before             | After                                    |
+| ----------------------------------------------------------------- | ------------------ | ---------------------------------------- |
+| Formatting on Windows                                             | Failed on 88 files | Passed                                   |
+| Unit tests                                                        | 99                 | 166                                      |
+| Browser tests                                                     | 77 of 78           | 110 of 110                               |
+| Dependency advisories (runtime only)                              | 14                 | 11 (7 high, 4 low), all inside LaserEyes |
+| Report time with 200 ms per outside call (simulated, median of 5) | 650 ms             | 435 ms                                   |
+| Home page: performance, LCP, size (Lighthouse, median of 3)       | 80, 1.6 s, 250 KiB | 80, 1.6 s, 251 KiB                       |
+
+The PC was busy during the Lighthouse runs, so small differences there mean nothing. Three of the six runs of the wallet report failed, so there is no fair before and after for that page. Its size went from 270 to 271 KiB.
+
+Not checked: the live UniSat API (previews have no key), and real wallets other than the mock Leather wallet in the browser tests.
+
 ## Proposals
 
 Too large or too uncertain for this pass. Effort is working time for one developer who knows the code.
