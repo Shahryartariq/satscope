@@ -218,6 +218,9 @@ test.describe("site", () => {
     await page.goto("/no-such-page");
     await expect(page).toHaveTitle(/^Page not found/);
     expect((await request.get("/opengraph-image")).headers()["content-type"]).toContain("image/png");
+    await page.goto("/");
+    const appleIcon = await page.locator('link[rel="apple-touch-icon"]').getAttribute("href");
+    expect((await request.get(appleIcon!)).headers()["content-type"]).toContain("image/png");
     await page.goto("/learn/no-such-guide");
     await expect(page).toHaveTitle(/^Page not found/);
     // Every page shares its own title, URL and image, not the home page's.
