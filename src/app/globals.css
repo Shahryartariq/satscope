@@ -181,6 +181,21 @@ code,
   top: 12px;
 }
 
+/* Sits inside the page, so it is clipped instead of parked above the screen. */
+.skip-map {
+  position: static;
+  display: inline-block;
+}
+
+.skip-map:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .wrap {
   width: 100%;
   max-width: var(--max);
@@ -536,13 +551,18 @@ label {
 
 @media (max-width: 900px) {
   .hero .wrap {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 520px) {
   .check-form .row {
     flex-direction: column;
+  }
+  /* The wallet button's label is wider than a small phone. */
+  .check-form .btn {
+    padding-block: 8px;
+    white-space: normal;
   }
 }
 

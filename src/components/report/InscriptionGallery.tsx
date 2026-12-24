@@ -28,6 +28,9 @@ export interface GalleryItem {
   role: "ordinals" | "payment" | "single";
 }
 
+/** `listed` is true when the coin has a row in the coin table to link to. */
+type TileItem = GalleryItem & { listed: boolean };
+
 const ROLE_LINK = {
   ordinals: "All in your Ordinals address",
   payment: "All in your payment address",
@@ -54,6 +57,8 @@ function Art({ item, preview, label }: { item: GalleryItem; preview: Preview; la
         <img
           src={ordinalsContent(item.id)}
           alt={`Inscription ${label}`}
+          width={320}
+          height={320}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
@@ -76,7 +81,7 @@ function Art({ item, preview, label }: { item: GalleryItem; preview: Preview; la
   }
 }
 
-function Tile({ item, meta, loading }: { item: GalleryItem; meta: InscriptionMeta | null; loading?: boolean }) {
+function Tile({ item, meta, loading }: { item: TileItem; meta: InscriptionMeta | null; loading?: boolean }) {
   const label = numberLabel(item, meta);
   const preview = previewFor(meta);
   return (
@@ -94,9 +99,13 @@ function Tile({ item, meta, loading }: { item: GalleryItem; meta: InscriptionMet
             {label}
           </a>
           <span className="ins-type">{loading ? "Inscription" : typeLabel(preview, meta?.contentType ?? null)}</span>
-          <a className="ins-coin" href={`#${coinAnchor(item.outpoint)}`}>
-            on a {item.value.toLocaleString("en-US")}-sat coin
-          </a>
+          {item.listed ? (
+            <a className="ins-coin" href={`#${coinAnchor(item.outpoint)}`}>
+              on a {item.value.toLocaleString("en-US")}-sat coin
+            </a>
+          ) : (
+            <span className="ins-coin">on a {item.value.toLocaleString("en-US")}-sat coin</span>
+          )}
           {item.atRisk ? <span className="chip chip-warn">In payment address</span> : null}
         </figcaption>
       </figure>
@@ -126,7 +135,7 @@ function brc20Transfers(metas: (InscriptionMeta | null)[]): Brc20Total[] {
   return [...totals.values()].sort((a, b) => b.count - a.count);
 }
 
-async function LoadedGrid({ items, total }: { items: GalleryItem[]; total: number }) {
+async function LoadedGrid({ items, total }: { items: TileItem[]; total: number }) {
   const metas = await Promise.all(items.map((i) => getInscriptionMeta(i.id)));
   const transfers = brc20Transfers(metas);
   const truncated = total > items.length;
@@ -172,7 +181,7 @@ async function LoadedGrid({ items, total }: { items: GalleryItem[]; total: numbe
   );
 }
 
-function LoadingGrid({ items }: { items: GalleryItem[] }) {
+function LoadingGrid({ items }: { items: TileItem[] }) {
   return (
     <ul className="ins-grid" data-state="loading" aria-busy="true">
       {items.slice(0, GALLERY_FIRST).map((item) => (
@@ -182,10 +191,10 @@ function LoadingGrid({ items }: { items: GalleryItem[] }) {
   );
 }
 
-export function InscriptionGallery({ items }: { items: GalleryItem[] }) {
+export function InscriptionGallery({ items, listed }: { items: GalleryItem[]; listed: Set<string> }) {
   // Coins in a payment address come first: those are the ones at risk.
   const ordered = [...items].sort((a, b) => Number(b.atRisk) - Number(a.atRisk));
-  const shown = ordered.slice(0, GALLERY_LIMIT);
+  const shown = ordered.slice(0, GALLERY_LIMIT).map((i) => ({ ...i, listed: listed.has(i.outpoint) }));
   const addresses = [...new Map(items.map((i) => [i.address, i.role])).entries()];
   return (
     <section className="panel gallery" aria-labelledby="ins-title">
