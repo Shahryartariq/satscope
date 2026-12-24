@@ -31,7 +31,8 @@ export interface FixAddress {
 interface Props {
   addresses: FixAddress[];
   coins: FixCoin[];
-  fees: FeeRates;
+  /** Null when no fee source answered: fixes stay off rather than guess a fee. */
+  fees: FeeRates | null;
   usd: number | null;
 }
 
@@ -141,7 +142,22 @@ function blurb(c: Candidate): string {
   return "Sends each coin whole, so every inscription keeps its place. Fees come from plain bitcoin in the same address.";
 }
 
-export function FixPanel({ addresses, coins: allCoins, fees, usd }: Props) {
+export function FixPanel({ fees, ...rest }: Props) {
+  if (fees) return <Fixes fees={fees} {...rest} />;
+  return (
+    <section className="panel" aria-labelledby="fix-title">
+      <div className="panel-title">
+        <h2 id="fix-title">Fix it with your wallet</h2>
+      </div>
+      <p className="muted">
+        Fixes are switched off because today&apos;s fee rates aren&apos;t available. A guess could leave your
+        transaction stuck. Check again in a little while.
+      </p>
+    </section>
+  );
+}
+
+function Fixes({ addresses, coins: allCoins, fees, usd }: Props & { fees: FeeRates }) {
   const router = useRouter();
   const [sent, setSent] = useState<Set<string>>(() => new Set());
   useEffect(() => {
@@ -155,6 +171,8 @@ export function FixPanel({ addresses, coins: allCoins, fees, usd }: Props) {
   const [wallet, setWallet] = useState<Connected | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
+  /** Set when nobody confirmed a send, so the person can look the transaction up. */
+  const [unsure, setUnsure] = useState<string | null>(null);
 
   const rate = fees[speed];
   const candidates = useMemo(() => candidatesFor(addresses, coins, fees.economy), [addresses, coins, fees.economy]);
@@ -191,7 +209,8 @@ export function FixPanel({ addresses, coins: allCoins, fees, usd }: Props) {
   }
 
   function onConnected(w: Connected) {
-    const c = pending!;
+    const c = pending;
+    if (!c) return;
     setPending(null);
     setWallet(w);
     const problem = walletControls(c, w);
@@ -237,10 +256,11 @@ export function FixPanel({ addresses, coins: allCoins, fees, usd }: Props) {
 
   async function send(s: Extract<Stage, { name: "signed" }>) {
     setError(null);
+    setUnsure(null);
     setStage({ name: "sending", plan: s.plan, txid: s.txid });
     try {
       const { broadcast } = await import("@/lib/psbt");
-      const txid = await broadcast(s.txHex);
+      const txid = await broadcast(s.txHex, s.txid);
       const spent = s.plan.inputs.map(outpointOf);
       rememberSent(spent);
       setSent((prev) => new Set([...prev, ...spent]));
@@ -249,6 +269,7 @@ export function FixPanel({ addresses, coins: allCoins, fees, usd }: Props) {
       setWallet(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The transaction couldn't be sent.");
+      if (err instanceof Error && "uncertain" in err && err.uncertain) setUnsure(s.txid);
       setStage(s);
     }
   }
@@ -256,6 +277,7 @@ export function FixPanel({ addresses, coins: allCoins, fees, usd }: Props) {
   async function cancel() {
     setStage({ name: "idle" });
     setError(null);
+    setUnsure(null);
     await disconnectWallet();
     setWallet(null);
   }
@@ -323,9 +345,13 @@ export function FixPanel({ addresses, coins: allCoins, fees, usd }: Props) {
       {stage.name === "review" || stage.name === "signing" ? (
         <Review
           stage={stage}
-          plan={planFor(stage.candidate, stage.wallet)}
+          // While the wallet is asking, show the exact plan it was given.
+          plan={stage.name === "signing" ? { ok: true, plan: stage.plan } : planFor(stage.candidate, stage.wallet)}
           speed={speed}
-          setSpeed={setSpeed}
+          setSpeed={(s) => {
+            setSpeed(s);
+            setChecked(false); // The amounts change with the fee, so they need another look.
+          }}
           fees={fees}
           usd={usd}
           checked={checked}
@@ -353,10 +379,9 @@ export function FixPanel({ addresses, coins: allCoins, fees, usd }: Props) {
           </p>
           <p className="muted">
             Transaction <span className="mono">{stage.txid.slice(0, 12)}…</span>
-            {stage.name === "signed"
-              ? ` is ${stage.vsize} vB and pays ${formatSats(stage.plan.fee)} in fees.`
-              : ""}{" "}
-            Nothing has been sent yet.
+            {stage.name === "sending"
+              ? " is on its way to the network."
+              : ` is ${stage.vsize} vB and pays ${formatSats(stage.plan.fee)} in fees.${unsure ? "" : " Nothing has been sent yet."}`}
           </p>
           <div className="actions-row">
             <button
@@ -403,6 +428,14 @@ export function FixPanel({ addresses, coins: allCoins, fees, usd }: Props) {
       {error ? (
         <p className="form-error" role="alert">
           {error}
+          {unsure ? (
+            <>
+              {" "}
+              <a href={mempoolTx(unsure)} target="_blank" rel="noopener noreferrer">
+                Look it up
+              </a>
+            </>
+          ) : null}
         </p>
       ) : null}
 
@@ -413,6 +446,30 @@ export function FixPanel({ addresses, coins: allCoins, fees, usd }: Props) {
         note="Satscope builds the transaction and shows you every coin first. Your wallet signs it, and nothing is sent until you press Send."
       />
     </section>
+  );
+}
+
+/** Says which coins stay behind, so nobody thinks one fix covered everything. */
+function LeftOutNote({ plan }: { plan: FixPlan }) {
+  const { overLimit, tooSmall } = plan.leftOut;
+  if (!overLimit && !tooSmall) return null;
+  const taken = plan.inputs.filter((i) => i.purpose !== "fee").length;
+  return (
+    <p className="notice fix-left-out">
+      {overLimit ? (
+        <>
+          One transaction takes {formatCount(taken, "coin")} at most, so {overLimit.toLocaleString("en-US")} more{" "}
+          {overLimit === 1 ? "stays" : "stay"} for another fix after this one confirms.{" "}
+        </>
+      ) : null}
+      {tooSmall ? (
+        <>
+          {formatCount(tooSmall, "coin")} {tooSmall === 1 ? "is" : "are"} too small for the network to accept as a new
+          coin and {tooSmall === 1 ? "stays" : "stay"} in your payment address. Don&apos;t spend from it with a wallet
+          that ignores Ordinals.
+        </>
+      ) : null}
+    </p>
   );
 }
 
@@ -541,6 +598,7 @@ function Review({
               </div>
             </div>
           </div>
+          <LeftOutNote plan={result.plan} />
           <dl className="fee-strip fix-fee">
             <div>
               <dt>Network fee</dt>
