@@ -65,8 +65,8 @@ export interface FeeRates {
 export interface MarketData {
   fees: FeeRates;
   /**
-   * Set when no fee source answered. `fees` then holds 1 sat/vB, the least any
-   * coin costs to spend; never show it as today's rate or build a fix with it.
+   * Set when no fee source answered. `fees` is only a placeholder then: never
+   * show it as today's rate, price anything with it or build a fix with it.
    */
   feesUnknown?: boolean;
   /** USD per BTC, or null when no price source answered. */

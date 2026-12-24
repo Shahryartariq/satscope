@@ -48,7 +48,7 @@ export function isSettled(coin: Pick<Coin, "confirmed" | "height">, tipHeight: n
   return coin.confirmed && tipHeight != null && coin.height != null && tipHeight - coin.height >= 1;
 }
 
-async function snapshot(target: Target, visitor?: string): Promise<AddressSnapshot> {
+async function snapshot(target: Target, tipHeight: Promise<number | null>, visitor?: string): Promise<AddressSnapshot> {
   const type = parseAddress(target.address);
   if (!type) throw new CheckupError(`"${target.address}" is not a valid Bitcoin address`, "invalid");
 
@@ -84,7 +84,7 @@ async function snapshot(target: Target, visitor?: string): Promise<AddressSnapsh
   let runeBalances: AddressSnapshot["runeBalances"] = [];
   if (hasUnisatKey() && !tooManyCoins && coins.length > 0) {
     try {
-      const tip = await getTipHeight();
+      const tip = await tipHeight;
       const overlay = await getOrdinalsOverlay(
         target.address,
         coins.map((c) => ({ outpoint: outpoint(c), settled: isSettled(c, tip) })),
@@ -130,6 +130,13 @@ export async function runCheckup(targets: Target[], visitor?: string): Promise<R
     if (!parseAddress(t.address))
       throw new CheckupError(`"${t.address}" is not a valid Bitcoin mainnet address.`, "invalid");
   }
-  const [snaps, market] = await Promise.all([Promise.all(targets.map((t) => snapshot(t, visitor))), getMarket()]);
-  return buildReport(snaps, market);
+  // One block height for the whole report, so the coins the index was asked about
+  // as settled are exactly the ones fixes may use.
+  const tip = isSampleMode() ? Promise.resolve(SAMPLE_MARKET.tipHeight) : getTipHeight();
+  const [snaps, market, tipHeight] = await Promise.all([
+    Promise.all(targets.map((t) => snapshot(t, tip, visitor))),
+    getMarket(),
+    tip,
+  ]);
+  return buildReport(snaps, { ...market, tipHeight });
 }

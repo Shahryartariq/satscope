@@ -32,6 +32,12 @@ describe("classifyCoin", () => {
     expect(classifyCoin(coin, snap, 1).kind).toBe("clean");
   });
 
+  it("is careful with a postage-sized coin that is still unconfirmed", () => {
+    const coin = { ...snap.coins[0]!, value: 546, inscriptions: [], runes: [] };
+    expect(classifyCoin({ ...coin, confirmed: false }, snap, 1).kind).toBe("unverified");
+    expect(classifyCoin({ ...coin, confirmed: true }, snap, 1).kind).toBe("clean");
+  });
+
   it("is careful with postage-sized coins when no index answered", () => {
     const legacy = get(SAMPLE_LEGACY);
     const tiny = legacy.coins.find((c) => c.value === 546)!;
@@ -120,6 +126,25 @@ describe("buildReport", () => {
     });
     expect(plan.ok).toBe(true);
     if (plan.ok) expect(r.consolidation!.coinCount).toBe(plan.plan.inputs.length);
+  });
+
+  it("lists exactly the coins it counts as worth merging", () => {
+    const pay = get(SAMPLE_PAYMENT, "payment");
+    const pending = {
+      ...pay.coins.find((c) => !c.inscriptions.length && !c.runes.length)!,
+      vout: 99,
+      confirmed: false,
+    };
+    const r = buildReport([{ ...pay, coins: [...pay.coins, pending] }], SAMPLE_MARKET);
+    const f = r.findings.find((x) => x.id === "fragmented")!;
+    expect(f.coins).toHaveLength(r.consolidation!.coinCount);
+    expect(f.coins).not.toContain(`${pending.txid}:99`);
+  });
+
+  it("puts no price on merging when fees are unknown", () => {
+    const r = buildReport([get(SAMPLE_PAYMENT, "payment")], { ...SAMPLE_MARKET, feesUnknown: true });
+    expect(r.consolidation).toBeNull();
+    expect(ids(r)).not.toContain("fragmented");
   });
 
   it("finds uneconomical coins when fees are high", () => {
