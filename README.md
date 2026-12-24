@@ -50,7 +50,11 @@ Satscope builds the fix as a PSBT for your wallet to sign:
 - **Safety checks before anything is sent:** the wallet's public keys must produce the addresses being spent; the
   signed transaction must spend exactly the reviewed coins and pay exactly the reviewed outputs; every signature must
   commit to the whole transaction (`SIGHASH_ALL` or Taproot default). Only then does a second click broadcast it to
-  mempool.space. Replace-by-fee is on, the fee rate never drops below 1 sat/vB, and change below dust goes to the fee.
+  mempool.space. Replace-by-fee is on, the fee rate never drops below 1 sat/vB, and a leftover too small to become a coin goes to
+  the fee.
+- **No guessing:** fixes switch off when fee rates aren't available or when the Ordinals index lists a coin that
+  Satscope can't read. The review says which coins stay behind, and if the network never confirms a send, you get a
+  link to look the transaction up.
 - Works with Taproot, Native SegWit and Nested SegWit inputs, so Xverse, UniSat, Leather and Magic Eden users are
   covered.
 
@@ -109,7 +113,8 @@ Address or wallet ──► /address/[addr] or /wallet?o=…&p=…   (server com
 - `src/lib/analyze.ts` holds the rules. It is pure TypeScript with no I/O, so every rule is unit-tested.
 - `src/lib/esplora.ts` and `src/lib/unisat.ts` fetch and map upstream data; `src/lib/cache.ts` shares results across
   function instances and merges identical requests in flight.
-- `src/lib/budget.ts` keeps usage inside the UniSat free plan and limits each visitor.
+- `src/lib/budget.ts` keeps usage inside the UniSat free plan and limits each visitor; `src/lib/pace.ts` keeps calls
+  under UniSat's 5 a second. When a source fails, the server log says which one and why, never the address.
 - `src/lib/address.ts` validates mainnet addresses (bech32, bech32m and base58check) in the browser and on the server.
 - `src/lib/inscriptionPreview.ts` decides how each inscription is shown and reads BRC-20 (pure, unit-tested);
   `src/lib/ordinals.ts` fetches inscription details (UniSat's content server, then ordinals.com).
@@ -145,7 +150,7 @@ Set `SATSCOPE_SAMPLE_DATA=1` to use the bundled sample wallets instead of live A
 | `SITE_URL`                 | Public address for canonical links and share links.                                                     |
 | `GA_MEASUREMENT_ID`        | Google Analytics 4 ID. No analytics load without it.                                                    |
 | `GOOGLE_SITE_VERIFICATION` | Search Console HTML-tag code.                                                                           |
-| `ESPLORA_URL`              | Use another Esplora API instead of mempool.space.                                                       |
+| `ESPLORA_URL`              | Esplora API to read coins and history from. The backup, fees and price stay the same.                   |
 
 ## Tests
 
@@ -153,6 +158,9 @@ Set `SATSCOPE_SAMPLE_DATA=1` to use the bundled sample wallets instead of live A
 npm run check      # types + unit tests
 npm run e2e        # Playwright on desktop and mobile, with axe accessibility checks in both themes
 ```
+
+No test needs a key or the network: outside services are replaced by fakes, and the browser tests use the sample wallets
+and ignore your `.env`.
 
 Unit tests use real coin data captured from two Taproot Ordinals wallets plus made-up wallets that trigger every finding,
 and the published BIP-322 test vectors.

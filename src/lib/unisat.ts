@@ -7,7 +7,7 @@ import type { InscriptionRef, RuneAmount, RuneBalance } from "./types";
 
 /**
  * Ordinals and Runes data from the UniSat Open API (https://open-api.unisat.io).
- * Needs UNISAT_API_KEY; the free plan allows 30,000 calls a month and 5 a second.
+ * Needs UNISAT_API_KEY; the free plan allows 5 calls a second and 2,000 a day.
  */
 
 const BASE = "https://open-api.unisat.io";
