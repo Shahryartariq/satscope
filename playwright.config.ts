@@ -20,6 +20,16 @@ export default defineConfig({
     url: `http://localhost:${PORT}`,
     timeout: 240_000,
     reuseExistingServer: !process.env.CI,
-    env: { SATSCOPE_SAMPLE_DATA: "1", SATSCOPE_VISITOR_LIMIT: "100000", NEXT_TELEMETRY_DISABLED: "1" },
+    env: {
+      SATSCOPE_SAMPLE_DATA: "1",
+      SATSCOPE_VISITOR_LIMIT: "100000",
+      NEXT_TELEMETRY_DISABLED: "1",
+      SITE_URL: `http://localhost:${PORT}`,
+      // Blank out anything a local .env sets: tests must never use a real key or report to the live analytics.
+      GA_MEASUREMENT_ID: "",
+      UNISAT_API_KEY: "",
+      GOOGLE_SITE_VERIFICATION: "",
+      ESPLORA_URL: "",
+    },
   },
 });
