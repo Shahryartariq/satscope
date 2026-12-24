@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { connectWallet, listWallets, walletErrorMessage, type Connected, type WalletOption } from "./laserEyes";
+import {
+  connectWallet,
+  disconnectWallet,
+  listWallets,
+  walletErrorMessage,
+  type Connected,
+  type WalletOption,
+} from "./laserEyes";
 
 interface Props {
   open: boolean;
@@ -16,8 +23,22 @@ export function WalletDialog({ open, onClose, onConnected, note }: Props) {
   const [wallets, setWallets] = useState<WalletOption[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Number of the latest connect attempt, and the last one that closing the list called off. */
+  const attempt = useRef(0);
+  const cancelled = useRef(0);
+
+  useEffect(
+    () => () => {
+      cancelled.current = attempt.current;
+    },
+    [],
+  );
 
   useEffect(() => {
+    if (!open) {
+      cancelled.current = attempt.current;
+      setBusy(null);
+    }
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) {
@@ -32,15 +53,22 @@ export function WalletDialog({ open, onClose, onConnected, note }: Props) {
   }, [open]);
 
   async function pick(w: WalletOption) {
+    const mine = ++attempt.current;
     setBusy(w.id);
     setError(null);
     try {
       const c = await connectWallet(w.id);
-      onConnected(c);
+      if (mine > cancelled.current) {
+        setBusy(null);
+        onConnected(c);
+      } else if (mine === attempt.current) {
+        // Approved after the list was closed: nobody is waiting for it, so let go of the wallet.
+        void disconnectWallet();
+      }
     } catch (err) {
-      setError(walletErrorMessage(err));
-    } finally {
+      if (mine <= cancelled.current) return;
       setBusy(null);
+      setError(walletErrorMessage(err));
     }
   }
 
