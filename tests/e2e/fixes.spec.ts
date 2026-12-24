@@ -1,64 +1,8 @@
-import ecc from "@bitcoinerlab/secp256k1";
-import { address, crypto, initEccLib, networks, Psbt, toXOnly, Transaction } from "bitcoinjs-lib";
-import { ECPairFactory } from "ecpair";
-import { expect, test, type Page } from "@playwright/test";
-import { stubOrdinals } from "./ordinals";
+import { address, networks, Transaction } from "bitcoinjs-lib";
+import { expect, test } from "@playwright/test";
+import { installMockWallet, ORD, PAY } from "./wallet";
 
-/**
- * End-to-end test of the one-click fixes with a mock Leather wallet that really
- * signs. The wallet's key is the public BIP-322 test key, and the broadcast is
- * intercepted, so nothing reaches the Bitcoin network.
- */
-
-initEccLib(ecc);
-const ECPair = ECPairFactory(ecc);
-const key = ECPair.fromWIF("L3VFeEujGtevx9w18HD1fhRbCH67Az2dpCymeRE1SoPK6XQtaN2k");
-const tweaked = key.tweak(crypto.taggedHash("TapTweak", toXOnly(key.publicKey)));
-const PUB = Buffer.from(key.publicKey).toString("hex");
-const PAY = "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l";
-const ORD = "bc1ppv609nr0vr25u07u95waq5lucwfm6tde4nydujnu8npg4q75mr5sxq8lt3";
-
-function signLikeAWallet(hex: string): string {
-  const psbt = Psbt.fromHex(hex, { network: networks.bitcoin });
-  psbt.data.inputs.forEach((input, i) => psbt.signInput(i, input.tapInternalKey ? tweaked : key));
-  return psbt.toHex(); // Leather returns it unfinalised; Satscope finalises.
-}
-
-async function installMockWallet(page: Page): Promise<{ broadcasts: string[] }> {
-  const broadcasts: string[] = [];
-  await stubOrdinals(page);
-  await page.exposeFunction("__mockSignPsbt", signLikeAWallet);
-  await page.addInitScript(
-    ({ pay, ord, pub }) => {
-      (window as unknown as Record<string, unknown>).LeatherProvider = {
-        async request(method: string, params: { hex?: string }) {
-          if (method === "getAddresses") {
-            return {
-              result: {
-                addresses: [
-                  { symbol: "BTC", type: "p2wpkh", address: pay, publicKey: pub },
-                  { symbol: "BTC", type: "p2tr", address: ord, publicKey: pub },
-                ],
-              },
-            };
-          }
-          if (method === "signPsbt") {
-            const sign = (window as unknown as { __mockSignPsbt: (h: string) => Promise<string> }).__mockSignPsbt;
-            return { result: { hex: await sign(params.hex!) } };
-          }
-          throw new Error(`mock wallet: ${method} not supported`);
-        },
-      };
-    },
-    { pay: PAY, ord: ORD, pub: PUB },
-  );
-  await page.route("https://mempool.space/api/tx", async (route) => {
-    const hex = route.request().postData() ?? "";
-    broadcasts.push(hex);
-    await route.fulfill({ status: 200, contentType: "text/plain", body: Transaction.fromHex(hex).getId() });
-  });
-  return { broadcasts };
-}
+/** End-to-end test of the one-click fixes with a mock Leather wallet that really signs (see wallet.ts). */
 
 function outputs(hex: string) {
   return Transaction.fromHex(hex).outs.map((o) => ({
