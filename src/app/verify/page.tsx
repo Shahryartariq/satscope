@@ -3,7 +3,15 @@ import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { CopyButton } from "@/components/CopyButton";
 import { ADDRESS_TYPE_LABEL, normalizeAddress, parseAddress } from "@/lib/address";
-import { decodeProof, encodeProof, parseProofMessage, validateProof, type Proof } from "@/lib/proof";
+import {
+  decodeProof,
+  encodeProof,
+  parseProofMessage,
+  proofAge,
+  proofProblem,
+  validateProof,
+  type Proof,
+} from "@/lib/proof";
 import { absoluteUrl } from "@/lib/site";
 import { verifyProof } from "@/lib/verify";
 
@@ -28,13 +36,16 @@ export default async function VerifyPage({ searchParams }: Props) {
   const sp = await searchParams;
   let proof: Proof | null = null;
   let parseError: string | null = null;
+  /** What the form was sent with, shown again so one mistake doesn't clear the other fields. */
+  let typed: Proof = { address: "", message: "", signature: "" };
 
   if (one(sp.p)) {
     proof = decodeProof(one(sp.p));
     if (!proof) parseError = "This proof link is damaged or incomplete. Ask for the link again.";
   } else if (one(sp.a) || one(sp.m) || one(sp.s)) {
-    proof = validateProof({ address: normalizeAddress(one(sp.a)), message: one(sp.m), signature: one(sp.s) });
-    if (!proof) parseError = "Fill in all three fields. The signature should be base64 text, usually ending in =.";
+    typed = { address: normalizeAddress(one(sp.a)), message: one(sp.m), signature: one(sp.s) };
+    parseError = proofProblem(typed);
+    proof = validateProof(typed);
   }
 
   const result = proof ? verifyProof(proof) : null;
@@ -93,11 +104,11 @@ export default async function VerifyPage({ searchParams }: Props) {
                 <dd>{meta.note}</dd>
               </div>
             ) : null}
-            {meta?.signedAt ? (
+            {meta ? (
               <div>
                 <dt>Signed</dt>
                 <dd>
-                  {meta.signedAt.toUTCString()} ({age(meta.signedAt)})
+                  {meta.signedAt.toUTCString()} ({proofAge(meta.signedAt)})
                 </dd>
               </div>
             ) : null}
@@ -153,18 +164,12 @@ export default async function VerifyPage({ searchParams }: Props) {
             autoComplete="off"
             spellCheck={false}
             required
-            defaultValue={proof && !one(sp.p) ? proof.address : ""}
+            defaultValue={typed.address}
           />
         </div>
         <div>
           <label htmlFor="m">Message, exactly as signed</label>
-          <textarea
-            id="m"
-            name="m"
-            className="field"
-            required
-            defaultValue={proof && !one(sp.p) ? proof.message : ""}
-          />
+          <textarea id="m" name="m" className="field" required defaultValue={typed.message} />
         </div>
         <div>
           <label htmlFor="s">Signature</label>
@@ -174,7 +179,7 @@ export default async function VerifyPage({ searchParams }: Props) {
             className="field sig-field"
             spellCheck={false}
             required
-            defaultValue={proof && !one(sp.p) ? proof.signature : ""}
+            defaultValue={typed.signature}
           />
         </div>
         <div>
@@ -185,11 +190,4 @@ export default async function VerifyPage({ searchParams }: Props) {
       </form>
     </section>
   );
-}
-
-/** "today", "1 day ago", "40 days ago": an old proof says less about who holds the keys now. */
-function age(signedAt: Date): string {
-  const days = Math.floor((Date.now() - signedAt.getTime()) / 86_400_000);
-  if (days <= 0) return "today";
-  return days === 1 ? "1 day ago" : `${days.toLocaleString("en-US")} days ago`;
 }
