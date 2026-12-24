@@ -86,6 +86,7 @@ Lighthouse 13, local production build, sample data, mobile throttling, one run e
 | U-1 | high     | `src/app/globals.css:228`, `:540`                 | The home page and every error page scroll sideways on phones narrower than 396 px (most iPhones), because "Connect wallet to check both addresses" can't wrap. | Let the button wrap and the column shrink. | Fixed  |
 | U-2 | medium   | `src/components/CoinMap.tsx:73`                   | Keyboard users have to tab through up to 400 coins to get past the map.                                                                                        | Add a "Skip the coin map" link.            | Fixed  |
 | U-3 | low      | `src/components/report/InscriptionGallery.tsx:54` | Inscription images have no width and height.                                                                                                                   | Add them.                                  | Fixed  |
+| U-4 | low      | `src/app/globals.css:1419`                        | Error messages on the verify and error pages are grey, because the page's text colour wins over the error colour.                                              | Give them the error colour.                | Fixed  |
 
 ### Performance and data sources
 
@@ -126,6 +127,7 @@ Titles, descriptions, canonicals, sitemap, robots, social images and structured 
 | R-5 | Fixes for legacy (1…) addresses                                    | large  | Proposal below |
 | R-6 | Alkanes, Atomicals and rare sats                                   | large  | Proposal below |
 | R-7 | Read more Runes per address                                        | small  | Proposal below |
+| R-9 | Say next to the fixes that other assets aren't checked             | small  | Added          |
 | R-8 | Leaner wallet connector                                            | large  | Proposal below |
 
 ## Proposals
@@ -146,7 +148,7 @@ Spending from a legacy address needs the full previous transaction for every coi
 
 ### R-6 Alkanes, Atomicals and rare sats (1 to 2 weeks)
 
-Satscope only knows inscriptions and Runes. Coins holding other assets count as plain bitcoin. Each kind needs its own data source and rules. A cheap first step is one sentence next to the fixes that says which assets are checked (about an hour).
+Satscope only knows inscriptions and Runes. Coins holding other assets count as plain bitcoin. Each kind needs its own data source and rules. Until then, one sentence next to the fixes says which assets are checked (R-9).
 
 ### R-7 Read more Runes per address (about 2 hours)
 

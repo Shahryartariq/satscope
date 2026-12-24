@@ -66,6 +66,12 @@ test("connecting on the home page opens the report for both addresses", async ({
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Wallet checkup");
 });
 
+test("the fix list says which assets aren't checked", async ({ page }) => {
+  await stubOrdinals(page);
+  await page.goto(`/address/${PAY}`);
+  await expect(page.locator(".fix-panel")).toContainText("such as Alkanes or Atomicals");
+});
+
 test.describe("sending a fix", () => {
   test("changing the fee speed asks you to check the coins again", async ({ page }) => {
     await installMockWallet(page);
@@ -158,6 +164,8 @@ test.describe("verify form", () => {
     await page.getByLabel("Signature").fill("not a signature!");
     await page.getByRole("button", { name: "Verify signature" }).click();
     await expect(page.locator(".form-error")).toContainText("signature");
+    const colour = (selector: string) => page.locator(selector).evaluate((el) => getComputedStyle(el).color);
+    expect(await colour(".form-error")).not.toBe(await colour(".lede"));
     await expect(page.getByLabel("Bitcoin address")).toHaveValue(VECTOR.a);
     await expect(page.getByLabel("Message, exactly as signed")).toHaveValue(VECTOR.m);
     await expect(page.getByLabel("Signature")).toHaveValue("not a signature!");

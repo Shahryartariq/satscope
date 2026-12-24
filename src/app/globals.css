@@ -319,7 +319,8 @@ label {
   font-size: 15px;
 }
 
-.form-error {
+.form-error,
+.prose p.form-error {
   color: var(--sev-high);
   font-size: 15px;
   margin-top: 8px;
