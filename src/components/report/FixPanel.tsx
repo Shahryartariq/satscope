@@ -341,6 +341,12 @@ function Fixes({ addresses, coins: allCoins, fees, usd }: Props & { fees: FeeRat
           ))}
         </ul>
       ) : null}
+      {stage.name === "idle" ? (
+        <p className="muted small-note">
+          Satscope checks for inscriptions and Runes only. If you keep other assets here, such as Alkanes or Atomicals,
+          move them out first: a fix would treat their coins as plain bitcoin.
+        </p>
+      ) : null}
 
       {stage.name === "review" || stage.name === "signing" ? (
         <Review
