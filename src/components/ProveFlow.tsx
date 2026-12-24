@@ -61,7 +61,7 @@ export function ProveFlow() {
           {wallet ? (
             <p className="muted">
               Connected.{" "}
-              <button type="button" className="btn btn-quiet btn-small" onClick={reset}>
+              <button type="button" className="btn btn-quiet btn-small" onClick={reset} disabled={signing}>
                 Use another wallet
               </button>
             </p>
