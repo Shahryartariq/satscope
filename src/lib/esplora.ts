@@ -74,14 +74,20 @@ interface MempoolFees {
   minimumFee: number;
 }
 
+/** Fees decide what a fix costs, so an answer with a missing or odd number counts as no answer. */
+function checkedFees(f: FeeRates): FeeRates {
+  if (Object.values(f).every((n) => typeof n === "number" && Number.isFinite(n) && n > 0)) return f;
+  throw new UpstreamError("Fee answer has missing or wrong numbers");
+}
+
 export function mapMempoolFees(f: MempoolFees): FeeRates {
-  return {
+  return checkedFees({
     fastest: f.fastestFee,
     halfHour: f.halfHourFee,
     hour: f.hourFee,
     economy: f.economyFee,
     minimum: f.minimumFee,
-  };
+  });
 }
 
 /** blockstream.info /fee-estimates: confirmation target (blocks) → sat/vB. */
@@ -92,10 +98,15 @@ export function mapEstimates(e: Record<string, number>): FeeRates {
       .filter((k) => k >= target)
       .sort((a, b) => a - b);
     const k = keys[0] ?? Math.max(...Object.keys(e).map(Number));
-    return Math.max(0.1, Math.round((e[String(k)] ?? 1) * 100) / 100);
+    return Math.max(0.1, Math.round((e[String(k)] ?? Number.NaN) * 100) / 100);
   };
-  const fastest = at(1);
-  return { fastest, halfHour: at(3), hour: at(6), economy: at(144), minimum: Math.min(at(1008), at(144)) };
+  return checkedFees({
+    fastest: at(1),
+    halfHour: at(3),
+    hour: at(6),
+    economy: at(144),
+    minimum: Math.min(at(1008), at(144)),
+  });
 }
 
 export async function getUtxos(address: string): Promise<Coin[]> {
@@ -122,7 +133,11 @@ export async function getFees(): Promise<FeeRates> {
 
 export async function getTipHeight(): Promise<number | null> {
   return cached("tip", 60, () =>
-    fromAny("tip", async (base) => Number(await fetchText(`${base}/blocks/tip/height`))),
+    fromAny("tip", async (base) => {
+      const height = Number(await fetchText(`${base}/blocks/tip/height`));
+      if (!Number.isSafeInteger(height) || height <= 0) throw new UpstreamError("Block height isn't a number");
+      return height;
+    }),
   ).catch(() => null);
 }
 
@@ -134,13 +149,10 @@ export async function getUsdPrice(): Promise<number | null> {
     } catch {
       /* fall through */
     }
-    try {
-      const p = await fetchJson<{ bitcoin?: { usd?: number } }>(
-        "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd",
-      );
-      return p.bitcoin?.usd ?? null;
-    } catch {
-      return null;
-    }
-  });
+    const p = await fetchJson<{ bitcoin?: { usd?: number } }>(
+      "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd",
+    );
+    if (p.bitcoin?.usd && p.bitcoin.usd > 0) return p.bitcoin.usd;
+    throw new UpstreamError("No price source answered");
+  }).catch(() => null); // Caught out here, so a failure isn't cached.
 }
