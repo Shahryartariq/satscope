@@ -158,20 +158,61 @@ export function checkSigned(plan: FixPlan, signed: string): SignedCheck {
   return { txHex: tx.toHex(), txid: tx.getId(), vsize: tx.virtualSize(), fee };
 }
 
-/** Sends a signed transaction to mempool.space, with blockstream.info as backup. Returns the txid. */
-export async function broadcast(txHex: string): Promise<string> {
-  let lastError = "";
+export class BroadcastError extends Error {
+  constructor(
+    message: string,
+    /** True when the transaction may have gone out although no server confirmed it. */
+    readonly uncertain: boolean,
+  ) {
+    super(message);
+    this.name = "BroadcastError";
+  }
+}
+
+/** Bitcoin Core's answers for a transaction it already has: in its mempool or in a block. */
+const ALREADY_SENT = /txn-already-(known|in-mempool)|already in (the )?(mempool|block ?chain|utxo set)/i;
+/** What Core says once the coins are spent, which is also true after this very transaction went out. */
+const COINS_SPENT = /missingorspent|missing inputs|mempool-conflict/i;
+const BROADCAST_TIMEOUT_MS = 20_000;
+
+/**
+ * Sends a signed transaction to mempool.space, with blockstream.info as backup.
+ * Returns the txid. Sending the same transaction twice is harmless, so after an
+ * unclear answer the person can simply try again.
+ */
+export async function broadcast(txHex: string, expectedTxid: string): Promise<string> {
+  let rejection = "";
+  /** A server took the request but its answer never arrived or made no sense. */
+  let lost = false;
   for (const base of ["https://mempool.space/api", "https://blockstream.info/api"]) {
     try {
-      const res = await fetch(`${base}/tx`, { method: "POST", body: txHex, headers: { "Content-Type": "text/plain" } });
+      const res = await fetch(`${base}/tx`, {
+        method: "POST",
+        body: txHex,
+        headers: { "Content-Type": "text/plain" },
+        signal: AbortSignal.timeout(BROADCAST_TIMEOUT_MS),
+      });
       const text = (await res.text()).trim();
       if (res.ok && /^[0-9a-f]{64}$/.test(text)) return text;
-      lastError = text.slice(0, 200);
-      // A rejection from the node (bad fee, already spent) won't change on the backup server.
-      if (res.status === 400) break;
-    } catch (e) {
-      lastError = e instanceof Error ? e.message : String(e);
+      if (ALREADY_SENT.test(text)) return expectedTxid;
+      if (res.status === 400) {
+        // A rejection from the node (bad fee, already spent) won't change on the backup server.
+        rejection = text.slice(0, 200) || "no reason given";
+        break;
+      }
+      if (res.ok || res.status >= 500) lost = true;
+    } catch {
+      lost = true;
     }
   }
-  throw new Error(`The network rejected the transaction: ${lastError || "no answer"}`);
+  if (rejection && !(lost && COINS_SPENT.test(rejection))) {
+    throw new BroadcastError(`The network rejected the transaction: ${rejection}`, false);
+  }
+  if (lost) {
+    throw new BroadcastError(
+      "The network didn't confirm it got the transaction. It may have gone through. Look it up before you do anything else; sending it again is safe.",
+      true,
+    );
+  }
+  throw new BroadcastError("The network is busy and didn't take the transaction. Try again in a minute.", false);
 }

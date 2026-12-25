@@ -157,9 +157,13 @@ describe("budgets", () => {
 
 describe("Ordinals overlay", () => {
   it("records whether the lists were complete and which coins they cover", () => {
-    const o = buildOverlay([], [], [], false, ["a:0"]);
+    const o = buildOverlay([], [], [], false, [
+      { outpoint: "a:0", settled: true },
+      { outpoint: "b:0", settled: false },
+    ]);
     expect(o.complete).toBe(false);
-    expect(o.seen).toEqual(["a:0"]);
+    expect(o.seen).toEqual(["a:0", "b:0"]);
+    expect(o.settled).toEqual(["a:0"]);
   });
 
   it("drops malformed inscription ids before they reach a URL", () => {

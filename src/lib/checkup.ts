@@ -2,8 +2,9 @@ import "server-only";
 import { normalizeAddress, parseAddress } from "./address";
 import { buildReport } from "./analyze";
 import { getAddressStats, getFees, getTipHeight, getUsdPrice, getUtxos, TooManyCoinsError } from "./esplora";
+import { outpoint } from "./format";
 import { SAMPLE_MARKET, SAMPLE_SNAPSHOTS, isSampleMode } from "./sample";
-import type { AddressRole, AddressSnapshot, MarketData, Report } from "./types";
+import type { AddressRole, AddressSnapshot, Coin, MarketData, Report } from "./types";
 import { getOrdinalsOverlay, hasUnisatKey } from "./unisat";
 
 export interface Target {
@@ -20,18 +21,34 @@ export class CheckupError extends Error {
   }
 }
 
+/** Says which source failed and why. Never pass an address: reports are private. */
+function logFailure(what: string, err: unknown): void {
+  console.warn(`[checkup] ${what}: ${err instanceof Error ? err.message : "unknown error"}`);
+}
+
 export async function getMarket(): Promise<MarketData> {
   if (isSampleMode()) return SAMPLE_MARKET;
   const [fees, usd, tipHeight] = await Promise.all([
-    // If no fee source answers, assume 1 sat/vB so the report still renders.
-    getFees().catch(() => ({ fastest: 1, halfHour: 1, hour: 1, economy: 1, minimum: 1 })),
+    getFees().catch((err) => {
+      logFailure("fees", err);
+      return null;
+    }),
     getUsdPrice(),
     getTipHeight(),
   ]);
-  return { fees, usd, tipHeight };
+  if (fees) return { fees, usd, tipHeight };
+  return { fees: { fastest: 1, halfHour: 1, hour: 1, economy: 1, minimum: 1 }, feesUnknown: true, usd, tipHeight };
 }
 
-async function snapshot(target: Target, visitor?: string): Promise<AddressSnapshot> {
+/**
+ * Two confirmations. The Ordinals index can lag a block behind, and a coin it
+ * hasn't seen yet would look like plain bitcoin. Unknown heights count as not settled.
+ */
+export function isSettled(coin: Pick<Coin, "confirmed" | "height">, tipHeight: number | null): boolean {
+  return coin.confirmed && tipHeight != null && coin.height != null && tipHeight - coin.height >= 1;
+}
+
+async function snapshot(target: Target, tipHeight: Promise<number | null>, visitor?: string): Promise<AddressSnapshot> {
   const type = parseAddress(target.address);
   if (!type) throw new CheckupError(`"${target.address}" is not a valid Bitcoin address`, "invalid");
 
@@ -49,40 +66,40 @@ async function snapshot(target: Target, visitor?: string): Promise<AddressSnapsh
     };
   }
 
-  let stats;
-  try {
-    stats = await getAddressStats(target.address);
-  } catch {
-    throw new CheckupError("The Bitcoin data source isn't answering right now. Try again in a minute.", "upstream");
-  }
-
-  let coins: AddressSnapshot["coins"] = [];
   let tooManyCoins = false;
-  try {
-    coins = await getUtxos(target.address);
-  } catch (err) {
-    if (err instanceof TooManyCoinsError) tooManyCoins = true;
-    else
-      throw new CheckupError("The Bitcoin data source isn't answering right now. Try again in a minute.", "upstream");
-  }
+  const [stats, listed] = await Promise.all([
+    getAddressStats(target.address),
+    getUtxos(target.address).catch((err) => {
+      if (!(err instanceof TooManyCoinsError)) throw err;
+      tooManyCoins = true;
+      return [];
+    }),
+  ]).catch((err) => {
+    logFailure("address data", err);
+    throw new CheckupError("The Bitcoin data source isn't answering right now. Try again in a minute.", "upstream");
+  });
+  let coins: Coin[] = listed;
 
   let indexed = false;
   let runeBalances: AddressSnapshot["runeBalances"] = [];
   if (hasUnisatKey() && !tooManyCoins && coins.length > 0) {
     try {
+      const tip = await tipHeight;
       const overlay = await getOrdinalsOverlay(
         target.address,
-        coins.map((c) => `${c.txid}:${c.vout}`),
+        coins.map((c) => ({ outpoint: outpoint(c), settled: isSettled(c, tip) })),
         visitor,
       );
       coins = coins.map((c) => {
-        const key = `${c.txid}:${c.vout}`;
+        const key = outpoint(c);
         return { ...c, inscriptions: overlay.inscriptions[key] ?? [], runes: overlay.runes[key] ?? [] };
       });
       runeBalances = overlay.balances;
       // A cut-off list means some coins weren't checked: treat the address as not indexed.
       indexed = overlay.complete;
-    } catch {
+      if (!indexed) logFailure("Ordinals index", new Error("the list was cut off or had coins that can't be read"));
+    } catch (err) {
+      logFailure("Ordinals index", err);
       indexed = false;
     }
   } else if (coins.length === 0 && !tooManyCoins) {
@@ -100,6 +117,8 @@ export function parseTargets(input: { address?: string; ordinals?: string; payme
     if (!out.some((t) => t.address === p)) out.push({ address: p, role: "payment" });
     else out[0]!.role = "single";
   }
+  // A wallet with one address spends from it too, so it can't be treated as Ordinals-only.
+  if (input.ordinals && !input.payment) out[0]!.role = "single";
   if (input.address) out.push({ address: normalizeAddress(input.address), role: "single" });
   return out;
 }
@@ -111,6 +130,13 @@ export async function runCheckup(targets: Target[], visitor?: string): Promise<R
     if (!parseAddress(t.address))
       throw new CheckupError(`"${t.address}" is not a valid Bitcoin mainnet address.`, "invalid");
   }
-  const [snaps, market] = await Promise.all([Promise.all(targets.map((t) => snapshot(t, visitor))), getMarket()]);
-  return buildReport(snaps, market);
+  // One block height for the whole report, so the coins the index was asked about
+  // as settled are exactly the ones fixes may use.
+  const tip = isSampleMode() ? Promise.resolve(SAMPLE_MARKET.tipHeight) : getTipHeight();
+  const [snaps, market, tipHeight] = await Promise.all([
+    Promise.all(targets.map((t) => snapshot(t, tip, visitor))),
+    getMarket(),
+    tip,
+  ]);
+  return buildReport(snaps, { ...market, tipHeight });
 }

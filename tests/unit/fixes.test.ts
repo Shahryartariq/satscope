@@ -107,6 +107,51 @@ describe("planMove", () => {
     expect(r.plan.fee).toBeGreaterThanOrEqual(r.plan.vbytes);
   });
 
+  it("lets a leftover that can't become change go to the fee when there is no other coin", () => {
+    // At 10 sat/vB: the fee without change is 1,800 sats and with change 2,110. 2,300 leaves 500
+    // (above dust) without change, but only 190 (dust) once the change output is paid for.
+    const only = [coin(1, PAY, 546, "inscribed", { inscriptions: 1 }), coin(2, PAY, 2_300, "clean")];
+    const r = planMove({ coins: only, from: PAY, to: ORD, feeRate: 10, indexed: true });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.plan.outputs).toEqual([{ address: ORD, value: 546, purpose: "moved" }]);
+    expect(r.plan.fee).toBe(2_300);
+    // Never more than dust plus the price of the change output it replaces.
+    expect(r.plan.fee - r.plan.vbytes * 10).toBeLessThan(294 + 31 * 10);
+    // With another coin to hand, that one is added and the change comes back.
+    const two = planMove({
+      coins: [...only, coin(3, PAY, 2_000, "clean")],
+      from: PAY,
+      to: ORD,
+      feeRate: 10,
+      indexed: true,
+    });
+    if (!two.ok) throw new Error(two.reason);
+    expect(two.plan.outputs.at(-1)).toMatchObject({ address: PAY, purpose: "change" });
+  });
+
+  it("asks for an amount that is really enough", () => {
+    const stuck = [coin(1, PAY, 546, "inscribed", { inscriptions: 1 })];
+    for (const feeRate of [1, 7, 60]) {
+      const r = planMove({ coins: stuck, from: PAY, to: ORD, feeRate, indexed: true });
+      if (r.ok) throw new Error("should need bitcoin for the fee");
+      const need = Number(/about ([\d,]+) sats/.exec(r.reason)![1]!.replaceAll(",", ""));
+      const topped = [...stuck, coin(2, PAY, need, "clean")];
+      expect(planMove({ coins: topped, from: PAY, to: ORD, feeRate, indexed: true }).ok).toBe(true);
+    }
+  });
+
+  it("counts the coins it leaves out", () => {
+    const many = [
+      ...Array.from({ length: 23 }, (_, i) => coin(100 + i, PAY, 546, "inscribed", { inscriptions: 1 })),
+      coin(200, PAY, 294, "inscribed", { inscriptions: 1 }),
+      coin(201, PAY, 90_000, "clean"),
+    ];
+    const r = planMove({ coins: many, from: PAY, to: ORD, feeRate: 1, indexed: true });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.plan.inputs.filter((i) => i.purpose === "move")).toHaveLength(20);
+    expect(r.plan.leftOut).toEqual({ overLimit: 3, tooSmall: 1 });
+  });
+
   it("explains what's missing instead of building a bad transaction", () => {
     const noFee = coins.filter((c) => c.kind !== "clean");
     expect(planMove({ coins: noFee, from: PAY, to: ORD, feeRate: 2, indexed: true })).toMatchObject({
@@ -157,6 +202,16 @@ describe("planMerge", () => {
     const checked = checkSigned(r.plan, sign(r.plan));
     expect(checked.vsize).toBeLessThanOrEqual(r.plan.vbytes);
     expect(checked.fee / checked.vsize).toBeGreaterThanOrEqual(4);
+  });
+
+  it("merges 200 coins at most and counts the rest", () => {
+    const many = Array.from({ length: 205 }, (_, i) => coin(300 + i, PAY, 5_000 + i, "clean"));
+    const r = planMerge({ coins: many, address: PAY, feeRate: 1, indexed: true });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.plan.inputs).toHaveLength(200);
+    expect(r.plan.leftOut).toEqual({ overLimit: 5, tooSmall: 0 });
+    // The largest coins go first, so the smallest five wait.
+    expect(Math.min(...r.plan.inputs.map((i) => i.value))).toBe(5_005);
   });
 
   it("needs at least three coins and an index answer", () => {
@@ -234,5 +289,73 @@ describe("helpers", () => {
     const coins = [coin(1, PAY, 546, "inscribed"), coin(2, PAY, 5000, "clean"), coin(3, ORD, 546, "inscribed")];
     expect(atRiskCoins(coins, PAY).map((c) => c.txid)).toEqual([txid(1)]);
     expect(spendableCoins(coins, PAY, 1).map((c) => c.txid)).toEqual([txid(2)]);
+  });
+});
+
+/** A small seeded generator (mulberry32), so a failure can be repeated. */
+function random(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe("rules that hold for any wallet", () => {
+  const KINDS: FixCoin["kind"][] = [
+    "inscribed",
+    "runic",
+    "mixed",
+    "clean",
+    "clean",
+    "clean",
+    "unverified",
+    "uneconomical",
+  ];
+
+  it("never loses, burns or exposes a coin in 500 random wallets", () => {
+    const rnd = random(20261224);
+    let built = 0;
+    for (let n = 0; n < 500; n++) {
+      const from = rnd() < 0.5 ? PAY : NESTED;
+      const coins = Array.from({ length: 1 + Math.floor(rnd() * 30) }, (_, i) => {
+        const kind = KINDS[Math.floor(rnd() * KINDS.length)]!;
+        const value = Math.floor(294 + rnd() ** 4 * 200_000);
+        return coin(i + 1, rnd() < 0.85 ? from : ORD, value, kind, { confirmed: rnd() < 0.9 });
+      });
+      const feeRate = 0.1 + rnd() ** 3 * 120;
+      for (const r of [
+        planMove({ coins, from, to: ORD, feeRate, indexed: true }),
+        planMerge({ coins, address: from, feeRate, indexed: true }),
+      ]) {
+        if (!r.ok) continue;
+        built++;
+        const { plan } = r;
+        const sum = (xs: { value: number }[]) => xs.reduce((s, x) => s + x.value, 0);
+        // Every sat is accounted for, and the fee meets the rate.
+        expect(sum(plan.inputs)).toBe(sum(plan.outputs) + plan.fee);
+        expect(plan.fee).toBeGreaterThanOrEqual(plan.vbytes * plan.feeRate - 1);
+        // Nothing beyond the fee is lost except a leftover too small to be change.
+        expect(plan.fee - plan.vbytes * plan.feeRate).toBeLessThan(540 + 34 * plan.feeRate + 1);
+        // Only confirmed coins from the right address, each once.
+        expect(plan.inputs.every((i) => i.confirmed && i.address === from)).toBe(true);
+        expect(new Set(plan.inputs.map((i) => i.txid)).size).toBe(plan.inputs.length);
+        // Fees and merges are paid with plain bitcoin only.
+        expect(plan.inputs.filter((i) => i.purpose !== "move").every((i) => i.kind === "clean")).toBe(true);
+        // First in, first out: each moved coin lands whole on the output at its own position.
+        const moved = plan.inputs.filter((i) => i.purpose === "move");
+        expect(plan.inputs.slice(0, moved.length)).toEqual(moved);
+        expect(plan.outputs.slice(0, moved.length).map((o) => [o.address, o.value])).toEqual(
+          moved.map((i) => [ORD, i.value]),
+        );
+        // Everything else returns to where it came from, and no output is dust.
+        expect(plan.outputs.slice(moved.length).every((o) => o.address === from)).toBe(true);
+        expect(plan.outputs.every((o) => o.value >= (o.address === ORD ? 330 : o.address === PAY ? 294 : 540))).toBe(
+          true,
+        );
+      }
+    }
+    expect(built).toBeGreaterThan(300);
   });
 });

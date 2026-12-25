@@ -8,7 +8,16 @@ export function coinAnchor(op: string): string {
   return `coin-${op.replace(":", "-")}`;
 }
 
-export function Findings({ findings, multiAddress }: { findings: Finding[]; multiAddress: boolean }) {
+export function Findings({
+  findings,
+  multiAddress,
+  listed,
+}: {
+  findings: Finding[];
+  multiAddress: boolean;
+  /** Coins with a row in the coin table. Only those can be linked to. */
+  listed: Set<string>;
+}) {
   if (findings.length === 0) {
     return (
       <div className="all-clear">
@@ -42,12 +51,16 @@ export function Findings({ findings, multiAddress }: { findings: Finding[]; mult
               <ul>
                 {f.coins.slice(0, 50).map((op) => (
                   <li key={op}>
-                    <a href={`#${coinAnchor(op)}`} className="mono">
-                      {shortOutpoint(op)}
-                    </a>
+                    {listed.has(op) ? (
+                      <a href={`#${coinAnchor(op)}`} className="mono">
+                        {shortOutpoint(op)}
+                      </a>
+                    ) : (
+                      <span className="mono">{shortOutpoint(op)}</span>
+                    )}
                   </li>
                 ))}
-                {f.coins.length > 50 ? <li className="muted">and {f.coins.length - 50} more in the table</li> : null}
+                {f.coins.length > 50 ? <li className="muted">and {f.coins.length - 50} more</li> : null}
               </ul>
             </details>
           ) : null}

@@ -10,6 +10,9 @@ import {
   outpoint,
   relativeTime,
 } from "@/lib/format";
+import { isProtected } from "@/lib/analyze";
+import { isSettled } from "@/lib/checkup";
+import { tableCoins } from "@/lib/coinmap";
 import { mempoolAddress, mempoolTx } from "@/lib/site";
 import type { CoinKind, Report } from "@/lib/types";
 import { CopyButton } from "../CopyButton";
@@ -56,6 +59,17 @@ export function ReportView({ report }: { report: Report }) {
   const spendPct = totals.sats ? totals.spendableSats / totals.sats : 0;
   const usd = (s: number) => formatUsd(s, market.usd);
   const unconfirmed = report.coins.filter((c) => !c.confirmed).length;
+  const rows = tableCoins(
+    report.coins.map((coin) => ({ key: outpoint(coin), kind: coin.kind, value: coin.value, coin })),
+    TABLE_LIMIT,
+  );
+  const listed = new Set(rows.map((r) => r.key));
+  const heldBack = new Set(report.coins.map((c) => c.kind).filter(isProtected));
+  const heldBackLabel = !heldBack.has("unverified")
+    ? "Holding inscriptions or Runes"
+    : heldBack.size === 1
+      ? "Check first"
+      : "Holding inscriptions or Runes, or to check first";
   const hasFixes = report.scored && report.coins.length > 0;
   const sections: [string, string][] = [
     ["findings-title", "Findings"],
@@ -191,7 +205,7 @@ export function ReportView({ report }: { report: Report }) {
                 </span>
                 <span>
                   <span className="kind-dot kd-inscribed" aria-hidden="true" />
-                  {report.indexed ? "Holding inscriptions or Runes" : "Check first"} {formatBtc(totals.protectedSats)}
+                  {heldBackLabel} {formatBtc(totals.protectedSats)}
                 </span>
               </p>
             </div>
@@ -203,7 +217,7 @@ export function ReportView({ report }: { report: Report }) {
             <h2 id="findings-title">What we found</h2>
             <p>{report.findings.length ? formatCount(report.findings.length, "finding") : ""}</p>
           </div>
-          <Findings findings={report.findings} multiAddress={multi} />
+          <Findings findings={report.findings} multiAddress={multi} listed={listed} />
         </section>
 
         {hasFixes ? (
@@ -222,12 +236,11 @@ export function ReportView({ report }: { report: Report }) {
               kind: c.kind,
               // Fixes only touch coins with 2+ confirmations: the Ordinals index can lag
               // a block behind, and a coin it hasn't seen yet would look like plain bitcoin.
-              confirmed:
-                c.confirmed && market.tipHeight != null && c.height != null && market.tipHeight - c.height >= 1,
+              confirmed: isSettled(c, market.tipHeight),
               inscriptions: c.inscriptions.length,
               runes: c.runes.map((r) => r.name),
             }))}
-            fees={market.fees}
+            fees={market.feesUnknown ? null : market.fees}
             usd={market.usd}
           />
         ) : null}
@@ -275,6 +288,7 @@ export function ReportView({ report }: { report: Report }) {
                 role: c.role,
               })),
             )}
+            listed={listed}
           />
         ) : null}
 
@@ -320,7 +334,7 @@ export function ReportView({ report }: { report: Report }) {
               <h2 id="coins-title">All coins</h2>
               <p>
                 {report.coins.length > TABLE_LIMIT
-                  ? `Largest ${TABLE_LIMIT} of ${report.coins.length}`
+                  ? `${TABLE_LIMIT} of ${report.coins.length.toLocaleString("en-US")}, inscriptions and Runes kept first`
                   : formatCount(report.coins.length, "coin")}
               </p>
             </div>
@@ -341,8 +355,7 @@ export function ReportView({ report }: { report: Report }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {report.coins.slice(0, TABLE_LIMIT).map((c) => {
-                    const op = outpoint(c);
+                  {rows.map(({ key: op, coin: c }) => {
                     return (
                       <tr key={op} id={coinAnchor(op)}>
                         <td>
@@ -356,7 +369,7 @@ export function ReportView({ report }: { report: Report }) {
                           {c.runes.length ? ` (${c.runes.map((r) => r.name).join(", ")})` : ""}
                         </td>
                         <td className="num">{c.value.toLocaleString("en-US")}</td>
-                        <td className="num">{c.spendCost.toLocaleString("en-US")}</td>
+                        <td className="num">{market.feesUnknown ? "—" : c.spendCost.toLocaleString("en-US")}</td>
                         <td>{c.confirmed ? (c.time ? relativeTime(c.time) : `block ${c.height}`) : "Unconfirmed"}</td>
                         {multi ? <td>{ROLE_LABEL[c.role]}</td> : null}
                       </tr>
@@ -378,26 +391,33 @@ export function ReportView({ report }: { report: Report }) {
               {market.tipHeight ? ` at block ${market.tipHeight.toLocaleString("en-US")}` : ""}
             </p>
           </div>
-          <dl className="fee-strip">
-            <div>
-              <dt>Next block</dt>
-              <dd>{formatRate(market.fees.fastest)}</dd>
-            </div>
-            <div>
-              <dt>Half an hour</dt>
-              <dd>{formatRate(market.fees.halfHour)}</dd>
-            </div>
-            <div>
-              <dt>An hour</dt>
-              <dd>{formatRate(market.fees.hour)}</dd>
-            </div>
-            <div>
-              <dt>No rush</dt>
-              <dd>{formatRate(market.fees.economy)}</dd>
-            </div>
-          </dl>
+          {market.feesUnknown ? (
+            <p>
+              The fee sources aren&apos;t answering, so this report leaves out everything that depends on today&apos;s
+              fees. Check again in a few minutes.
+            </p>
+          ) : (
+            <dl className="fee-strip">
+              <div>
+                <dt>Next block</dt>
+                <dd>{formatRate(market.fees.fastest)}</dd>
+              </div>
+              <div>
+                <dt>Half an hour</dt>
+                <dd>{formatRate(market.fees.halfHour)}</dd>
+              </div>
+              <div>
+                <dt>An hour</dt>
+                <dd>{formatRate(market.fees.hour)}</dd>
+              </div>
+              <div>
+                <dt>No rush</dt>
+                <dd>{formatRate(market.fees.economy)}</dd>
+              </div>
+            </dl>
+          )}
           <p className="muted small-note">
-            Fee-to-spend figures in this report use the no-rush rate. Checked{" "}
+            {market.feesUnknown ? "" : "Fee-to-spend figures in this report use the no-rush rate. "}Checked{" "}
             {new Date(report.generatedAt).toUTCString()}.
           </p>
         </section>

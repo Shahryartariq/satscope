@@ -11,19 +11,19 @@ export function CopyButton({
   label?: string;
   className?: string;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
+      setState("copied");
     } catch {
-      /* clipboard blocked: leave the button as is */
+      setState("failed"); // The browser blocked the clipboard.
     }
+    setTimeout(() => setState("idle"), 1600);
   }
   return (
     <button type="button" className={className} onClick={copy} aria-live="polite">
-      {copied ? "Copied" : label}
+      {state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : label}
     </button>
   );
 }

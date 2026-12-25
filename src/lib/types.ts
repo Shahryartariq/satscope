@@ -64,6 +64,11 @@ export interface FeeRates {
 
 export interface MarketData {
   fees: FeeRates;
+  /**
+   * Set when no fee source answered. `fees` is only a placeholder then: never
+   * show it as today's rate, price anything with it or build a fix with it.
+   */
+  feesUnknown?: boolean;
   /** USD per BTC, or null when no price source answered. */
   usd: number | null;
   tipHeight: number | null;

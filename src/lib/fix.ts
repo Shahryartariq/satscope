@@ -49,6 +49,15 @@ export interface FixPlan {
   fee: number;
   feeRate: number;
   vbytes: number;
+  /** Coins this fix would cover but can't take along, so the page can say so. */
+  leftOut: LeftOut;
+}
+
+export interface LeftOut {
+  /** Past the most coins one transaction takes. A second fix picks them up. */
+  overLimit: number;
+  /** Below the smallest output the network relays. Only a wallet can move these. */
+  tooSmall: number;
 }
 
 export type PlanResult = { ok: true; plan: FixPlan } | { ok: false; reason: string };
@@ -139,10 +148,12 @@ export function planMove(opts: {
   // With no runestone, every Rune in the transaction lands on output 0. Put a
   // Runes-only coin there when there is one, so Runes never pile onto an inscription.
   const order = { runic: 0, mixed: 1, inscribed: 2 } as Record<string, number>;
-  const movable = risky
-    .filter((c) => c.value >= DUST_LIMIT[toType])
-    .sort((a, b) => (order[a.kind] ?? 3) - (order[b.kind] ?? 3))
-    .slice(0, MAX_MOVE_COINS);
+  const largeEnough = risky.filter((c) => c.value >= DUST_LIMIT[toType]);
+  const movable = largeEnough.toSorted((a, b) => (order[a.kind] ?? 3) - (order[b.kind] ?? 3)).slice(0, MAX_MOVE_COINS);
+  const leftOut = {
+    overLimit: largeEnough.length - movable.length,
+    tooSmall: risky.length - largeEnough.length,
+  };
   if (movable.length === 0) {
     return {
       ok: false,
@@ -166,16 +177,25 @@ export function planMove(opts: {
     if (change >= dust) {
       return {
         ok: true,
-        plan: finish("move", inputs, [...moveOutputs, { address: from, value: change, purpose: "change" }], feeRate),
+        plan: finish(
+          "move",
+          inputs,
+          [...moveOutputs, { address: from, value: change, purpose: "change" }],
+          feeRate,
+          leftOut,
+        ),
       };
     }
     const feeNoChange = Math.ceil(vbytesFor(inputs, moveOutputs) * feeRate);
-    // Without change, everything left over goes to the miner; allow that only for small leftovers.
-    if (available >= feeNoChange && available - feeNoChange < dust) {
-      return { ok: true, plan: finish("move", inputs, moveOutputs, feeRate) };
+    // Without change, everything left over goes to the miner. Allow that for leftovers below dust, or
+    // when there is no other coin to add: the change would be dust once it has paid for its own output.
+    const lastCoin = feeInputs.length === feeCoins.length;
+    if (available >= feeNoChange && (available - feeNoChange < dust || lastCoin)) {
+      return { ok: true, plan: finish("move", inputs, moveOutputs, feeRate, leftOut) };
     }
   }
-  const need = Math.ceil(vbytesFor([...moveInputs, ...feeInputs.slice(0, 1)], moveOutputs) * feeRate);
+  // One new coin of this size covers the fee, including the cost of spending that coin.
+  const need = Math.ceil(vbytesFor([...moveInputs, { type: fromType }], moveOutputs) * feeRate);
   return {
     ok: false,
     reason: `The payment address needs about ${need.toLocaleString("en-US")} sats of plain bitcoin to pay the fee. Add some and check again.`,
@@ -195,7 +215,8 @@ export function planMerge(opts: { coins: FixCoin[]; address: string; feeRate: nu
   }
   if (!indexed) return { ok: false, reason: "The Ordinals index didn't answer, so it isn't safe to merge coins now." };
 
-  const picked = spendableCoins(coins, address, feeRate).slice(0, MAX_MERGE_COINS);
+  const mergeable = spendableCoins(coins, address, feeRate);
+  const picked = mergeable.slice(0, MAX_MERGE_COINS);
   if (picked.length < MIN_MERGE_COINS) {
     return { ok: false, reason: `There are fewer than ${MIN_MERGE_COINS} plain bitcoin coins worth merging.` };
   }
@@ -204,10 +225,17 @@ export function planMerge(opts: { coins: FixCoin[]; address: string; feeRate: nu
   const fee = Math.ceil(vbytesFor(inputs, [{ address }]) * feeRate);
   const value = total - fee;
   if (value < DUST_LIMIT[type]) return { ok: false, reason: "These coins are worth less than the fee to merge them." };
-  return { ok: true, plan: finish("merge", inputs, [{ address, value, purpose: "merged" }], feeRate) };
+  const leftOut = { overLimit: mergeable.length - picked.length, tooSmall: 0 };
+  return { ok: true, plan: finish("merge", inputs, [{ address, value, purpose: "merged" }], feeRate, leftOut) };
 }
 
-function finish(kind: FixPlan["kind"], inputs: PlanInput[], outputs: PlanOutput[], feeRate: number): FixPlan {
+function finish(
+  kind: FixPlan["kind"],
+  inputs: PlanInput[],
+  outputs: PlanOutput[],
+  feeRate: number,
+  leftOut: LeftOut,
+): FixPlan {
   const fee = inputs.reduce((s, i) => s + i.value, 0) - outputs.reduce((s, o) => s + o.value, 0);
-  return { kind, inputs, outputs, fee, feeRate, vbytes: vbytesFor(inputs, outputs) };
+  return { kind, inputs, outputs, fee, feeRate, vbytes: vbytesFor(inputs, outputs), leftOut };
 }

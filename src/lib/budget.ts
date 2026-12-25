@@ -1,5 +1,5 @@
 /**
- * Keeps Satscope inside the UniSat free plan (30,000 calls a month ≈ 1,000 a day)
+ * Keeps Satscope well inside the UniSat free plan (2,000 calls a day)
  * and stops one visitor from using it all. Counts live per function instance,
  * which is a soft limit, but cached results mean most visits cost nothing.
  */

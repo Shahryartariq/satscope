@@ -45,12 +45,19 @@ export interface CoinMapProps {
 export function CoinMap({ coins, width = 960, animate = true, title, idPrefix = "map" }: CoinMapProps) {
   const { placed, height, hidden } = packCoins(coins, width);
   const labelId = `${idPrefix}-label`;
+  const afterId = `${idPrefix}-map-end`;
+  const linked = coins.some((c) => c.href);
   return (
     <div className="coin-map-wrap" data-hover-root={labelId}>
+      {linked ? (
+        <a className="skip skip-map" href={`#${afterId}`}>
+          Skip the coin map
+        </a>
+      ) : null}
       <svg
         className={`coin-map${animate ? " animate" : ""}`}
         viewBox={`0 0 ${width} ${Math.max(height, 40)}`}
-        role={coins.some((c) => c.href) ? "group" : "img"}
+        role={linked ? "group" : "img"}
         aria-label={title}
       >
         <defs>
@@ -87,9 +94,11 @@ export function CoinMap({ coins, width = 960, animate = true, title, idPrefix = 
           height={Math.max(height, 40)}
         />
       </svg>
+      {linked ? <span id={afterId} tabIndex={-1} /> : null}
       {hidden > 0 ? (
         <p className="hover-label">
-          Showing {placed.length} coins here. The other {hidden} are in the table below.
+          Showing {placed.length} of {coins.length.toLocaleString("en-US")} coins. The ones with inscriptions and Runes
+          come first.
         </p>
       ) : null}
       <HoverLabel id={labelId} />

@@ -19,7 +19,7 @@ export const POSTAGE_CEILING = 10_000;
 export const FRAGMENTED_AT = 10;
 /** Transaction counts at which address reuse is worth mentioning. */
 export const REUSE_AT = 20;
-/** Values that are almost always inscription postage. Used only when no indexer is available. */
+/** Values that are almost always inscription postage. Used when the index didn't answer or can't know the coin yet. */
 const POSTAGE_VALUES = new Set([294, 330, 546, 600, 1000, 10_000]);
 
 const SEVERITY_PENALTY: Record<Severity, number> = { high: 30, medium: 15, low: 6, info: 0 };
@@ -28,6 +28,7 @@ const SEVERITY_ORDER: Record<Severity, number> = { high: 0, medium: 1, low: 2, i
 export function classifyCoin(
   coin: AddressSnapshot["coins"][number],
   snap: AddressSnapshot,
+  /** Today's no-rush rate, or 0 when fees are unknown, so no coin is called too small to spend. */
   economyRate: number,
 ): ClassifiedCoin {
   const spendCost = inputCost(snap.type, economyRate);
@@ -37,7 +38,8 @@ export function classifyCoin(
   if (hasIns && hasRunes) kind = "mixed";
   else if (hasIns) kind = "inscribed";
   else if (hasRunes) kind = "runic";
-  else if (!snap.indexed && POSTAGE_VALUES.has(coin.value)) kind = "unverified";
+  // The index can't be trusted about coins that aren't in a block yet, so those need the same care.
+  else if ((!snap.indexed || !coin.confirmed) && POSTAGE_VALUES.has(coin.value)) kind = "unverified";
   else if (spendCost >= coin.value) kind = "uneconomical";
   else kind = "clean";
   return { ...coin, address: snap.address, role: snap.role, kind, spendCost };
@@ -189,11 +191,12 @@ export function findingsFor(snap: AddressSnapshot, coins: ClassifiedCoin[], mark
   // 8. Unconfirmed coins.
   const pending = mine.filter((c) => !c.confirmed);
   if (pending.length > 0) {
+    const maybe = snap.indexed && pending.some((c) => c.kind === "unverified");
     out.push({
       id: "unconfirmed",
       severity: "info",
       title: `${formatCount(pending.length, "coin")} still waiting for confirmation`,
-      detail: "These can still change or disappear until they are in a block.",
+      detail: `These can still change or disappear until they are in a block.${maybe ? ' The Ordinals index may not know them yet, so the ones with a typical inscription size are marked "check first".' : ""}`,
       address: snap.address,
       coins: ops(pending),
     });
@@ -229,18 +232,25 @@ export function findingsFor(snap: AddressSnapshot, coins: ClassifiedCoin[], mark
   return out;
 }
 
+/**
+ * Same rules as the merge fix (src/lib/fix.ts): confirmed plain coins worth
+ * spending at the fee floor, so the count matches the fix on offer.
+ */
+function worthMerging(coins: ClassifiedCoin[], snaps: AddressSnapshot[], market: MarketData): ClassifiedCoin[] {
+  const rate = effectiveRate(market.fees.economy);
+  const typeOf = new Map(snaps.map((s) => [s.address, s.type]));
+  return coins.filter((c) => c.kind === "clean" && c.confirmed && c.value > inputCost(typeOf.get(c.address)!, rate));
+}
+
 export function consolidationFor(
   coins: ClassifiedCoin[],
   snaps: AddressSnapshot[],
   market: MarketData,
 ): Consolidation | null {
-  // Same rules as the merge fix (src/lib/fix.ts): confirmed plain coins worth
-  // spending at the fee floor, so the count here matches the fix on offer.
+  if (market.feesUnknown) return null;
   const rateNow = effectiveRate(market.fees.economy);
   const typeOf = (address: string) => snaps.find((s) => s.address === address)!.type;
-  const clean = coins.filter(
-    (c) => c.kind === "clean" && c.confirmed && c.value > inputCost(typeOf(c.address), rateNow),
-  );
+  const clean = worthMerging(coins, snaps, market);
   if (clean.length < FRAGMENTED_AT) return null;
   const byType = new Map<AddressSnapshot["type"], number>();
   for (const c of clean) {
@@ -265,7 +275,8 @@ export function consolidationFor(
 }
 
 export function buildReport(snaps: AddressSnapshot[], market: MarketData, now = new Date()): Report {
-  const coins = snaps.flatMap((s) => s.coins.map((c) => classifyCoin(c, s, market.fees.economy)));
+  const economy = market.feesUnknown ? 0 : market.fees.economy;
+  const coins = snaps.flatMap((s) => s.coins.map((c) => classifyCoin(c, s, economy)));
   coins.sort((a, b) => b.value - a.value);
 
   const findings = snaps.flatMap((s) => findingsFor(s, coins, market));
@@ -278,7 +289,7 @@ export function buildReport(snaps: AddressSnapshot[], market: MarketData, now = 
       detail: `Spending these coins together takes about ${consolidation.vbytes.toLocaleString("en-US")} vB. That is ${formatSats(consolidation.costNow)} at today's ${formatRate(consolidation.rateNow)}, or ${formatSats(consolidation.costBusy)} on a busy day at ${formatRate(consolidation.rateBusy)}.`,
       action:
         "Merging them while fees are low makes later payments smaller and cheaper. It also links these coins together on-chain, which matters if you care about privacy.",
-      coins: coins.filter((c) => c.kind === "clean").map(outpoint),
+      coins: ops(worthMerging(coins, snaps, market)),
     });
   }
   findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
